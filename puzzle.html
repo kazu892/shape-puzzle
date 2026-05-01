@@ -1,0 +1,537 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>ニューモーフィズム パズル</title>
+<!-- 物理演算エンジン (Matter.js) の読み込み -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/matter-js/0.19.0/matter.min.js"></script>
+<!-- 紙吹雪パーティクル (canvas-confetti) の読み込み -->
+<script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.6.0/dist/confetti.browser.min.js"></script>
+<style>
+  :root {
+    --bg-color: #f0f2f5;
+    --shadow-light: #ffffff;
+    --shadow-dark: #d1d9e6;
+  }
+
+  body, html {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    background: linear-gradient(135deg, var(--bg-color), #ffffff);
+    font-family: 'Inter', -apple-system, sans-serif;
+    overflow: hidden;
+    touch-action: none; /* スマホでのスワイプスクロールを防止 */
+  }
+
+  .header {
+    text-align: center;
+    padding: 30px 20px 10px;
+    color: #555;
+    pointer-events: none;
+    user-select: none;
+  }
+
+  h1 {
+    font-size: 1.8rem;
+    font-weight: 300;
+    letter-spacing: 3px;
+    margin: 0;
+    color: #4a5568;
+    text-shadow: 2px 2px 4px rgba(209, 217, 230, 0.5), -2px -2px 4px rgba(255, 255, 255, 0.8);
+  }
+  
+  p.subtitle {
+    margin: 10px 0 0 0;
+    font-size: 0.9rem;
+    color: #8892b0;
+    letter-spacing: 1px;
+  }
+
+  /* ゲームコンテナ：要素の配置用 */
+  #game-container {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+    z-index: 10;
+  }
+
+  /* ターゲットエリア（ニューモーフィズムの窪み） */
+  #target-area {
+    position: absolute;
+    top: 120px;
+    left: 50%;
+    transform: translateX(-50%);
+    display: flex;
+    gap: 30px;
+    padding: 30px;
+    border-radius: 30px;
+    background: var(--bg-color);
+    box-shadow: inset 8px 8px 16px var(--shadow-dark), inset -8px -8px 16px var(--shadow-light);
+    pointer-events: auto;
+    z-index: 1;
+  }
+
+  .target-slot {
+    width: 80px;
+    height: 80px;
+    position: relative;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+  }
+
+  /* ターゲットの点線 */
+  .target-slot::after {
+    content: '';
+    position: absolute;
+    width: 100%;
+    height: 100%;
+    border: 3px dashed #a0a5b0;
+    box-sizing: border-box;
+    opacity: 0.4;
+  }
+
+  .target-slot.square::after {
+    border-radius: 15px;
+  }
+
+  .target-slot.circle::after {
+    border-radius: 50%;
+  }
+
+  .target-slot.triangle::after {
+    border: none;
+    background-image: url("data:image/svg+xml,%3Csvg width='80' height='80' viewBox='0 0 80 80' xmlns='http://www.w3.org/2000/svg'%3E%3Cpolygon points='40,2 78,78 2,78' fill='none' stroke='%23a0a5b0' stroke-width='3' stroke-dasharray='6, 6'/%3E%3C/svg%3E");
+  }
+
+  /* パズルピースの基本スタイル */
+  .shape {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 80px;
+    height: 80px;
+    background: var(--bg-color);
+    box-shadow: 8px 8px 16px var(--shadow-dark), -8px -8px 16px var(--shadow-light);
+    pointer-events: auto;
+    transition: box-shadow 0.2s ease, filter 0.2s ease;
+    cursor: grab;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+
+  /* ドラッグ中の浮かび上がり効果 */
+  .shape:active, .shape.dragging {
+    cursor: grabbing;
+    box-shadow: 15px 15px 30px var(--shadow-dark), -15px -15px 30px var(--shadow-light);
+    z-index: 100;
+  }
+
+  .shape.square {
+    border-radius: 15px;
+    transform-origin: 40px 40px;
+  }
+
+  .shape.circle {
+    border-radius: 50%;
+    transform-origin: 40px 40px;
+  }
+
+  /* 三角形はclip-pathを使用するため、影はfilter: drop-shadowで代用 */
+  .shape.triangle-wrapper {
+    background: transparent;
+    box-shadow: none;
+    filter: drop-shadow(8px 8px 10px var(--shadow-dark)) drop-shadow(-8px -8px 10px var(--shadow-light));
+    /* 重心位置を中心にして回転させる */
+    transform-origin: 40px 53.33px;
+  }
+
+  .shape.triangle-wrapper:active, .shape.triangle-wrapper.dragging {
+    filter: drop-shadow(15px 15px 15px var(--shadow-dark)) drop-shadow(-15px -15px 15px var(--shadow-light));
+  }
+
+  .shape.triangle-inner {
+    width: 100%;
+    height: 100%;
+    background: var(--bg-color);
+    clip-path: polygon(50% 0%, 100% 100%, 0% 100%);
+  }
+
+  /* スナップ（はめ込み）完了時のスタイル（窪み効果） */
+  .shape.snapped {
+    box-shadow: inset 5px 5px 10px var(--shadow-dark), inset -5px -5px 10px var(--shadow-light) !important;
+    pointer-events: none;
+  }
+
+  .shape.triangle-wrapper.snapped {
+    filter: none !important;
+  }
+
+  .shape.triangle-wrapper.snapped .triangle-inner {
+    background: linear-gradient(135deg, #d1d9e6, #ffffff);
+  }
+  
+  /* 紙吹雪用キャンバス */
+  #confetti-canvas {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+    z-index: 999;
+  }
+
+  /* モバイル対応レイアウト調整 */
+  @media (max-width: 600px) {
+    #target-area {
+      gap: 15px;
+      padding: 20px;
+      transform: translateX(-50%) scale(0.9);
+    }
+  }
+</style>
+</head>
+<body>
+
+<div class="header">
+  <h1>SHAPE PUZZLE</h1>
+  <p class="subtitle">Drag the pieces to their targets</p>
+</div>
+
+<div id="target-area">
+  <div class="target-slot square" data-type="square" id="target-square"></div>
+  <div class="target-slot circle" data-type="circle" id="target-circle"></div>
+  <div class="target-slot triangle" data-type="triangle" id="target-triangle"></div>
+</div>
+
+<div id="game-container"></div>
+<canvas id="confetti-canvas"></canvas>
+
+<script>
+// Matter.js (物理演算ライブラリ) のモジュールを展開
+const Engine = Matter.Engine,
+      Runner = Matter.Runner,
+      Bodies = Matter.Bodies,
+      Composite = Matter.Composite,
+      Mouse = Matter.Mouse,
+      MouseConstraint = Matter.MouseConstraint,
+      Events = Matter.Events,
+      Vector = Matter.Vector,
+      Body = Matter.Body;
+
+/**
+ * パズルゲーム全体を管理するクラス
+ */
+class PuzzleGame {
+  constructor() {
+    this.engine = Engine.create();
+    this.world = this.engine.world;
+    this.shapes = [];
+    this.targets = {};
+    this.isWon = false;
+    
+    // 紙吹雪（パーティクル）の初期化
+    const canvas = document.getElementById('confetti-canvas');
+    this.confetti = confetti.create(canvas, { resize: true });
+    
+    this.init();
+  }
+  
+  init() {
+    this.createBoundaries();
+    this.setupTargets();
+    this.createShapes();
+    this.setupMouse();
+    this.setupGameLoop();
+    
+    // 物理エンジンの実行開始
+    Runner.run(Runner.create(), this.engine);
+    
+    // リサイズイベントのハンドリング
+    window.addEventListener('resize', () => this.handleResize());
+  }
+  
+  // 画面外に落ちないように見えない壁・床を作成
+  createBoundaries() {
+    const wallOptions = { isStatic: true, render: { visible: false } };
+    const width = window.innerWidth;
+    const height = window.innerHeight;
+    const thickness = 100;
+    
+    this.floor = Bodies.rectangle(width / 2, height + thickness/2, width * 2, thickness, wallOptions);
+    this.leftWall = Bodies.rectangle(-thickness/2, height / 2, thickness, height * 2, wallOptions);
+    this.rightWall = Bodies.rectangle(width + thickness/2, height / 2, thickness, height * 2, wallOptions);
+    this.ceiling = Bodies.rectangle(width / 2, -thickness/2, width * 2, thickness, wallOptions);
+    
+    Composite.add(this.world, [this.floor, this.leftWall, this.rightWall, this.ceiling]);
+  }
+  
+  // ターゲットエリアのDOM座標を取得
+  setupTargets() {
+    const targetElements = document.querySelectorAll('.target-slot');
+    targetElements.forEach(el => {
+      const rect = el.getBoundingClientRect();
+      const type = el.dataset.type;
+      this.targets[type] = {
+        x: rect.left + rect.width / 2,
+        y: rect.top + rect.height / 2,
+        element: el,
+        snapped: false
+      };
+    });
+  }
+  
+  // 図形ピースの生成
+  createShapes() {
+    const width = window.innerWidth;
+    const height = window.innerHeight;
+    const shapeTypes = ['square', 'circle', 'triangle'];
+    
+    shapeTypes.forEach((type, index) => {
+      const sectionWidth = width / shapeTypes.length;
+      // 画面下部にランダムに散らばるように配置
+      const x = (sectionWidth * index) + (sectionWidth / 2) + (Math.random() * 40 - 20);
+      const y = height - 120 - Math.random() * 60;
+      
+      const shape = new PuzzlePiece(type, x, y, this.world);
+      this.shapes.push(shape);
+    });
+  }
+  
+  // マウス/タッチ操作の設定 (Pointer Eventsにも対応)
+  setupMouse() {
+    const mouse = Mouse.create(document.body);
+    this.mouseConstraint = MouseConstraint.create(this.engine, {
+      mouse: mouse,
+      constraint: {
+        stiffness: 0.2,
+        render: { visible: false }
+      }
+    });
+    
+    // スクロール操作の競合を防ぐ
+    mouse.element.removeEventListener("mousewheel", mouse.mousewheel);
+    mouse.element.removeEventListener("DOMMouseScroll", mouse.mousewheel);
+
+    Composite.add(this.world, this.mouseConstraint);
+    
+    // ドラッグ中のクラス付与（CSSで浮かび上がりエフェクト）
+    Events.on(this.mouseConstraint, 'startdrag', (event) => {
+      const body = event.body;
+      const shape = this.shapes.find(s => s.body === body);
+      if (shape) {
+        shape.element.classList.add('dragging');
+      }
+    });
+    
+    Events.on(this.mouseConstraint, 'enddrag', (event) => {
+      const body = event.body;
+      const shape = this.shapes.find(s => s.body === body);
+      if (shape) {
+        shape.element.classList.remove('dragging');
+      }
+    });
+  }
+  
+  // ゲームループ設定
+  setupGameLoop() {
+    // 物理演算の更新直前に磁石効果を適用
+    Events.on(this.engine, 'beforeUpdate', () => {
+      this.updateMagneticSnap();
+    });
+    
+    // 物理演算の更新後にDOMへ位置を反映
+    Events.on(this.engine, 'afterUpdate', () => {
+      this.updateDOM();
+      this.checkWin();
+    });
+  }
+  
+  // ターゲットへの吸着（スナップ）機能
+  updateMagneticSnap() {
+    this.shapes.forEach(shape => {
+      if (shape.isSnapped) return;
+      
+      const target = this.targets[shape.type];
+      const dist = Vector.magnitude(Vector.sub(shape.body.position, { x: target.x, y: target.y }));
+      const isDragged = this.mouseConstraint.body === shape.body;
+      
+      // 一定距離に入ったら磁石のように引き寄せる
+      if (dist < 120 && !isDragged) {
+        const forceMagnitude = 0.0004;
+        const force = Vector.normalise(Vector.sub({ x: target.x, y: target.y }, shape.body.position));
+        Body.applyForce(shape.body, shape.body.position, Vector.mult(force, forceMagnitude));
+      }
+      
+      // ぴったり吸着させる判定
+      if (dist < 25 && !isDragged) {
+        Body.setPosition(shape.body, { x: target.x, y: target.y });
+        Body.setAngle(shape.body, 0); // 回転をリセット
+        Body.setAngularVelocity(shape.body, 0);
+        Body.setVelocity(shape.body, { x: 0, y: 0 });
+        Body.setStatic(shape.body, true); // 物理演算から切り離して固定
+        
+        shape.isSnapped = true;
+        shape.element.classList.add('snapped');
+        target.snapped = true;
+      }
+    });
+  }
+  
+  // 物理エンジンの座標をDOMに反映
+  updateDOM() {
+    this.shapes.forEach(shape => shape.update());
+  }
+  
+  // クリア判定
+  checkWin() {
+    if (this.isWon) return;
+    
+    const allSnapped = Object.values(this.targets).every(t => t.snapped);
+    if (allSnapped) {
+      this.isWon = true;
+      this.playWinAnimation();
+    }
+  }
+  
+  // 紙吹雪エフェクト
+  playWinAnimation() {
+    const duration = 3000;
+    const animationEnd = Date.now() + duration;
+    const defaults = { startVelocity: 30, spread: 360, ticks: 60, zIndex: 999 };
+    const myConfetti = this.confetti;
+
+    function randomInRange(min, max) {
+      return Math.random() * (max - min) + min;
+    }
+
+    const interval = setInterval(function() {
+      const timeLeft = animationEnd - Date.now();
+
+      if (timeLeft <= 0) {
+        return clearInterval(interval);
+      }
+
+      const particleCount = 50 * (timeLeft / duration);
+      myConfetti(Object.assign({}, defaults, { particleCount,
+        origin: { x: randomInRange(0.1, 0.3), y: Math.random() - 0.2 }
+      }));
+      myConfetti(Object.assign({}, defaults, { particleCount,
+        origin: { x: randomInRange(0.7, 0.9), y: Math.random() - 0.2 }
+      }));
+    }, 250);
+  }
+  
+  handleResize() {
+    const width = window.innerWidth;
+    const height = window.innerHeight;
+    const thickness = 100;
+    
+    Body.setPosition(this.floor, { x: width/2, y: height + thickness/2 });
+    Body.setPosition(this.leftWall, { x: -thickness/2, y: height/2 });
+    Body.setPosition(this.rightWall, { x: width + thickness/2, y: height/2 });
+    Body.setPosition(this.ceiling, { x: width/2, y: -thickness/2 });
+    
+    this.setupTargets();
+    
+    this.shapes.forEach(shape => {
+      if (shape.isSnapped) {
+        const target = this.targets[shape.type];
+        Body.setPosition(shape.body, { x: target.x, y: target.y });
+      }
+    });
+  }
+}
+
+/**
+ * 個別のパズルピース（図形）を表すクラス
+ */
+class PuzzlePiece {
+  constructor(type, x, y, world) {
+    this.type = type;
+    this.world = world;
+    this.isSnapped = false;
+    this.size = 80;
+    
+    this.createElement();
+    this.createBody(x, y);
+    
+    Composite.add(this.world, this.body);
+    document.getElementById('game-container').appendChild(this.element);
+  }
+  
+  // DOM要素の作成
+  createElement() {
+    this.element = document.createElement('div');
+    this.element.classList.add('shape', this.type);
+    
+    if (this.type === 'triangle') {
+      this.element.classList.remove('shape', 'triangle');
+      this.element.classList.add('shape', 'triangle-wrapper');
+      const inner = document.createElement('div');
+      inner.classList.add('triangle-inner');
+      this.element.appendChild(inner);
+    }
+  }
+  
+  // 物理ボディの作成
+  createBody(x, y) {
+    const options = {
+      restitution: 0.5, // 反発係数（弾み具合）
+      friction: 0.1,    // 摩擦
+      density: 0.005
+    };
+    
+    switch (this.type) {
+      case 'square':
+        this.body = Bodies.rectangle(x, y, this.size, this.size, {
+          ...options,
+          chamfer: { radius: 15 } // 角丸を物理演算にも適用
+        });
+        break;
+      case 'circle':
+        this.body = Bodies.circle(x, y, this.size / 2, options);
+        break;
+      case 'triangle':
+        const vertices = [
+          { x: 40, y: 0 },
+          { x: 80, y: 80 },
+          { x: 0, y: 80 }
+        ];
+        this.body = Bodies.fromVertices(x, y, [vertices], options);
+        break;
+    }
+  }
+  
+  // 物理エンジンの座標をDOMのスタイル（transform）に反映
+  update() {
+    const pos = this.body.position;
+    const angle = this.body.angle;
+    
+    // 重心オフセットの調整（三角形は重心が少し下にあるため）
+    let centroidX = 40;
+    let centroidY = 40;
+    
+    if (this.type === 'triangle') {
+      centroidX = 40;
+      centroidY = 53.33;
+    }
+    
+    this.element.style.transform = `translate(${pos.x - centroidX}px, ${pos.y - centroidY}px) rotate(${angle}rad)`;
+  }
+}
+
+// 画面読み込み時にゲームを開始
+window.onload = () => {
+  new PuzzleGame();
+};
+</script>
+</body>
+</html>
